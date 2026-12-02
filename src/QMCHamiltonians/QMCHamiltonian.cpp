@@ -57,7 +57,13 @@ QMCHamiltonian::QMCHamiltonian(const std::string& aname)
       ham_timer_(createGlobalTimer("Hamiltonian:" + aname + "::evaluate", timer_level_medium)),
       eval_vals_derivs_timer_(createGlobalTimer("Hamiltonian:" + aname + "::ValueParamDerivs", timer_level_medium)),
       eval_ion_derivs_fast_timer_(
-          createGlobalTimer("Hamiltonian:" + aname + ":::evaluateIonDerivsFast", timer_level_medium))
+          createGlobalTimer("Hamiltonian:" + aname + ":::evaluateIonDerivsFast", timer_level_medium)),
+      strain_total_timer_(createGlobalTimer("Hamiltonian:" + aname + "::StrainDerivsFast", timer_level_medium)),
+      strain_setup_timer_(createGlobalTimer("Hamiltonian:" + aname + "::StrainDerivsFast::setup", timer_level_medium)),
+      strain_jastrow_timer_(createGlobalTimer("Hamiltonian:" + aname + "::StrainDerivsFast::jastrow", timer_level_medium)),
+      strain_orbital_timer_(createGlobalTimer("Hamiltonian:" + aname + "::StrainDerivsFast::orbitals", timer_level_medium)),
+      strain_opB_timer_(createGlobalTimer("Hamiltonian:" + aname + "::StrainDerivsFast::opB", timer_level_medium)),
+      strain_direct_timer_(createGlobalTimer("Hamiltonian:" + aname + "::StrainDerivsFast::direct", timer_level_medium))
 #if !defined(REMOVE_TRACEMANAGER)
       ,
       streaming_position(false),
@@ -1335,11 +1341,12 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
                                               Tensor<RealType, OHMMS_DIM>& dEdStrain,
                                               Tensor<RealType, OHMMS_DIM>& wf_strain_grad)
 {
-  ScopedTimer local_timer(eval_ion_derivs_fast_timer_);
+  ScopedTimer local_timer(strain_total_timer_);
   P.update();
 
   const int ngroups = psi_wrapper_in.numGroups();
 
+  strain_setup_timer_.start();
   // ------------------------------------------------------------------
   // 1. Common matrices
   // ------------------------------------------------------------------
@@ -1434,6 +1441,7 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
 
   psi_wrapper_in.getGSMatrices(B_, B_gs_);
   psi_wrapper_in.buildIntermediates(Minv_, B_, M_, X_, Minv_B_, Minv_Mv_);
+  strain_setup_timer_.stop();
 
   // ------------------------------------------------------------------
   // 3. Loop over strain components
@@ -1444,6 +1452,7 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
   for (int mu = 0; mu < OHMMS_DIM; ++mu)
     for (int nu = 0; nu < OHMMS_DIM; ++nu)
     {
+      strain_jastrow_timer_.start();
       // Jastrow strain derivative
       ValueType dJ_val(0.0);
       ParticleSet::ParticleGradient dG_jastrow;
@@ -1454,7 +1463,9 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
       dL_jastrow = 0.0;
 
       psi_wrapper_in.getStrainGradJ(P, mu, nu, dJ_val, dG_jastrow, dL_jastrow);
+      strain_jastrow_timer_.stop();
 
+      strain_orbital_timer_.start();
       // zero derivative buffers
       psi_wrapper_in.wipeMatrices(dM_);
       psi_wrapper_in.wipeMatrices(dLaplM_);
@@ -1464,22 +1475,30 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
 
       // orbital strain derivative matrices
       psi_wrapper_in.getStrainGradM(P, mu, nu, dM_, dGradM_, dLaplM_);
+      strain_orbital_timer_.stop();
+
+      strain_opB_timer_.start();
 
       // operator strain derivative B matrices for wavefunction-dependent operators
       for (int i = 0; i < H.size(); ++i)
         if (H[i]->dependsOnWaveFunction())
           H[i]->evaluateOneBodyOpMatrixStrainDeriv(P, psi_wrapper_in, mu, nu, dB_);
+      strain_opB_timer_.stop();
 
       // GS slices
       psi_wrapper_in.getGSMatrices(dM_, dM_gs_);
       psi_wrapper_in.getGSMatrices(dB_, dB_gs_);
 
+      strain_orbital_timer_.start();
       // determinant contribution from wavefunction-dependent operators
       ValueType fval_dmu_O = psi_wrapper_in.computeGSDerivative(Minv_, X_, dM_gs_, dB_gs_);
       ValueType fval_dmu   = psi_wrapper_in.trAB(Minv_, dM_gs_);
 
       // add Jastrow scalar strain derivative to d/dε log Psi
       fval_dmu += dJ_val;
+      strain_orbital_timer_.stop();
+
+      strain_direct_timer_.start();
 
       // direct strain derivative contributions from operators that do not depend on the wavefunction
       ValueType hfdiag(0.0);
@@ -1494,6 +1513,8 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
           hfdiag += hf_tmp;
           pulaydiag += pulay_tmp;
         }
+
+      strain_direct_timer_.stop();
 
       // For now, pulaydiag is expected to be zero for the direct Coulomb terms.
       dEdStrain(mu, nu)      = std::real(fval_dmu_O + hfdiag);

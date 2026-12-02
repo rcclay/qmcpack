@@ -456,6 +456,13 @@ private:
   NewTimer& eval_vals_derivs_timer_;
   /// Total timer for H ion deriv evaluation;
   NewTimer& eval_ion_derivs_fast_timer_;
+  /// timers for the fast strain-derivative (ACStress) path
+  NewTimer& strain_total_timer_;
+  NewTimer& strain_setup_timer_;
+  NewTimer& strain_jastrow_timer_;
+  NewTimer& strain_orbital_timer_;
+  NewTimer& strain_opB_timer_;
+  NewTimer& strain_direct_timer_;
   /// timers for H components
   std::vector<std::reference_wrapper<NewTimer>> my_timers_;
   ///types of component operators
