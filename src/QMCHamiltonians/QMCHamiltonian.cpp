@@ -1366,7 +1366,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
   std::vector<ValueMatrix> dM_;
   std::vector<GradMatrix> dGradM_;
   std::vector<ValueMatrix> dLaplM_;
-  std::vector<ValueMatrix> dM_gs_;
   std::vector<ValueMatrix> dB_gs_;
 
   {
@@ -1382,7 +1381,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
     dM_.resize(ngroups);
     dGradM_.resize(ngroups);
     dLaplM_.resize(ngroups);
-    dM_gs_.resize(ngroups);
     dB_gs_.resize(ngroups);
 
     for (int gid = 0; gid < ngroups; gid++)
@@ -1408,7 +1406,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
       dGradM_[sid].resize(nptcls, norbs);
       dLaplM_[sid].resize(nptcls, norbs);
 
-      dM_gs_[sid].resize(nptcls, nptcls);
       dB_gs_[sid].resize(nptcls, nptcls);
     }
 
@@ -1423,23 +1420,44 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
 
     psi_wrapper_in.wipeMatrices(dM_);
     psi_wrapper_in.wipeMatrices(dLaplM_);
-    psi_wrapper_in.wipeMatrices(dM_gs_);
     psi_wrapper_in.wipeMatrices(dB_gs_);
   }
 
   // ------------------------------------------------------------------
-  // 2. Build M, Minv, B, X once
+  // 2. M and Minv; orbital strain derivatives dM for every component
   // ------------------------------------------------------------------
   psi_wrapper_in.getM(P, M_);
   psi_wrapper_in.getGSMatrices(M_, M_gs_);
   psi_wrapper_in.invertMatrices(M_gs_, Minv_);
+  strain_setup_timer_.stop();
 
-  for (int i = 0; i < H.size(); ++i)
-    if (H[i]->dependsOnWaveFunction())
-      H[i]->evaluateOneBodyOpMatrix(P, psi_wrapper_in, B_);
+  strain_orbital_timer_.start();
+  std::array<std::vector<ValueMatrix>, OHMMS_DIM * OHMMS_DIM> dM_gs_all;
+  bool dM_is_zero = true;
+  for (int mu = 0; mu < OHMMS_DIM; ++mu)
+    for (int nu = 0; nu < OHMMS_DIM; ++nu)
+    {
+      auto& dM_gs_c = dM_gs_all[mu * OHMMS_DIM + nu];
+      psi_wrapper_in.getStrainGradM(P, mu, nu, dM_, dGradM_, dLaplM_);
+      psi_wrapper_in.getGSMatrices(dM_, dM_gs_c);
+      for (const auto& m : dM_gs_c)
+        for (size_t k = 0; k < m.size() && dM_is_zero; ++k)
+          dM_is_zero = (m.data()[k] == ValueType(0));
+    }
+  strain_orbital_timer_.stop();
 
-  psi_wrapper_in.getGSMatrices(B_, B_gs_);
-  psi_wrapper_in.buildIntermediates(Minv_, B_, M_, X_, Minv_B_, Minv_Mv_);
+  // The energy B matrices enter only through X = Minv.B.Minv in the -tr(X dM) term of computeGSDerivative.
+  // When dM is identically zero (the default SPOSet::evaluateGradStrain convention) that term is exactly zero,
+  // so B and X are not built and X_ keeps its zero initialization.  The result is bit-identical.
+  strain_setup_timer_.start();
+  if (!dM_is_zero)
+  {
+    for (int i = 0; i < H.size(); ++i)
+      if (H[i]->dependsOnWaveFunction())
+        H[i]->evaluateOneBodyOpMatrix(P, psi_wrapper_in, B_);
+    psi_wrapper_in.getGSMatrices(B_, B_gs_);
+    psi_wrapper_in.buildIntermediates(Minv_, B_, M_, X_, Minv_B_, Minv_Mv_);
+  }
   strain_setup_timer_.stop();
 
   // ------------------------------------------------------------------
@@ -1498,24 +1516,16 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
       strain_jastrow_timer_.stop();
 
       strain_orbital_timer_.start();
-      // zero derivative buffers
-      psi_wrapper_in.wipeMatrices(dM_);
-      psi_wrapper_in.wipeMatrices(dLaplM_);
-      psi_wrapper_in.wipeMatrices(dM_gs_);
+      // zero derivative buffer
       psi_wrapper_in.wipeMatrices(dB_gs_);
 
-      // orbital strain derivative matrices
-      psi_wrapper_in.getStrainGradM(P, mu, nu, dM_, dGradM_, dLaplM_);
-      strain_orbital_timer_.stop();
-
-      // GS slices
-      psi_wrapper_in.getGSMatrices(dM_, dM_gs_);
+      // GS slices (dM was built once for all components above)
+      const auto& dM_gs_c = dM_gs_all[mu * OHMMS_DIM + nu];
       psi_wrapper_in.getGSMatrices(dB_all[mu * OHMMS_DIM + nu], dB_gs_);
 
-      strain_orbital_timer_.start();
       // determinant contribution from wavefunction-dependent operators
-      ValueType fval_dmu_O = psi_wrapper_in.computeGSDerivative(Minv_, X_, dM_gs_, dB_gs_);
-      ValueType fval_dmu   = psi_wrapper_in.trAB(Minv_, dM_gs_);
+      ValueType fval_dmu_O = psi_wrapper_in.computeGSDerivative(Minv_, X_, dM_gs_c, dB_gs_);
+      ValueType fval_dmu   = psi_wrapper_in.trAB(Minv_, dM_gs_c);
 
       // add Jastrow scalar strain derivative to d/dε log Psi
       fval_dmu += dJ_val;
