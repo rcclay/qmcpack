@@ -310,12 +310,16 @@ public:
    * @param psi_wrapper fast derivative wrapper
    * @param dEdStrain fast-derivative contribution to d/dε (H Psi / Psi)
    * @param wf_strain_grad d/dε log(Psi)
+   * @param update_particleset call P.update() first.  Callers evaluating from the auxiliary-Hamiltonian
+   *        stage of a driver step, where H.evaluate has just used P's distance tables and structure
+   *        factor, can pass false to skip a full redundant recomputation of both.
    */
   void evaluateStrainDerivsFast(ParticleSet& P,
                                 TrialWaveFunction& psi_in,
                                 TWFFastDerivWrapper& psi_wrapper,
                                 Tensor<RealType, OHMMS_DIM>& dEdStrain,
-                                Tensor<RealType, OHMMS_DIM>& wf_strain_grad);
+                                Tensor<RealType, OHMMS_DIM>& wf_strain_grad,
+                                bool update_particleset = true);
 
   /** Evaluate the electron gradient of the local energy.
   * @param psi Trial Wave Function

@@ -94,7 +94,9 @@ ACStress::Return_t ACStress::evaluate(TrialWaveFunction& psi, ParticleSet& P)
   //   pulay = hf - E * wf_grad
   //
   // but in this first implementation we store the raw outputs separately.
-  ham_.evaluateStrainDerivsFast(P, psi, psiwrapper_, hf_stress_, wf_strain_grad_);
+  // evaluate() runs in the auxiliary-Hamiltonian stage, right after the physical operators have
+  // used P's distance tables and structure factor, so they need not be recomputed here.
+  ham_.evaluateStrainDerivsFast(P, psi, psiwrapper_, hf_stress_, wf_strain_grad_, false);
 
   // In this first fast-only implementation, pulay_stress_ is not separately
   // decomposed by the Hamiltonian kernel.  Leave it zero for now and report the

@@ -1339,10 +1339,12 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
                                               TrialWaveFunction& psi_in,
                                               TWFFastDerivWrapper& psi_wrapper_in,
                                               Tensor<RealType, OHMMS_DIM>& dEdStrain,
-                                              Tensor<RealType, OHMMS_DIM>& wf_strain_grad)
+                                              Tensor<RealType, OHMMS_DIM>& wf_strain_grad,
+                                              bool update_particleset)
 {
   ScopedTimer local_timer(strain_total_timer_);
-  P.update();
+  if (update_particleset)
+    P.update();
 
   const int ngroups = psi_wrapper_in.numGroups();
 
