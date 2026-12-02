@@ -25,6 +25,8 @@
 #include "Utilities/RuntimeOptions.h"
 #include "Utilities/RandomGenerator.h"
 
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <string>
 
@@ -896,6 +898,121 @@ TEST_CASE("ZVZB stress matrix", "[hamiltonian]")
   }
 
   // Don't leak this test's Ewald breakup into whatever test runs next.
+  LRCoulombSingleton::CoulombHandler      = nullptr;
+  LRCoulombSingleton::CoulombDerivHandler = nullptr;
+}
+
+/** Golden test for the full fast strain-derivative driver QMCHamiltonian::evaluateStrainDerivsFast.
+ *
+ *  The "ZVZB stress matrix" test above checks the individual dB / dM matrix kernels for one (mu,nu)
+ *  at a time.  This test pins the end-to-end driver output (the d/de <H> operator derivative tensor
+ *  and the d/de log(Psi) tensor, all 9 components) at fixed electron/ion positions, so that
+ *  restructuring of the strain kernels can be checked against the pre-refactor values.
+ *
+ *  Set ZVZB_PRINT_GOLDEN=1 in the environment to print the tensors at full precision.
+ */
+namespace
+{
+using StrainTensor = Tensor<QMCTraits::RealType, OHMMS_DIM>;
+
+void print_golden_tensor(const char* label, const char* name, const StrainTensor& t)
+{
+  if (!std::getenv("ZVZB_PRINT_GOLDEN"))
+    return;
+  for (int mu = 0; mu < OHMMS_DIM; ++mu)
+    for (int nu = 0; nu < OHMMS_DIM; ++nu)
+      std::printf("GOLDEN %s %s %d %d %.15e\n", label, name, mu, nu, t(mu, nu));
+}
+
+void check_golden_tensor(const StrainTensor& t, const double (&ref)[OHMMS_DIM][OHMMS_DIM])
+{
+  for (int mu = 0; mu < OHMMS_DIM; ++mu)
+    for (int nu = 0; nu < OHMMS_DIM; ++nu)
+    {
+      CAPTURE(mu, nu);
+      CHECK(t(mu, nu) == Approx(ref[mu][nu]).epsilon(1e-9).margin(1e-11));
+    }
+}
+} // namespace
+
+TEST_CASE("ZVZB evaluateStrainDerivsFast golden", "[hamiltonian]")
+{
+  Communicate& c(*OHMMS::Controller);
+
+  LRCoulombSingleton::CoulombHandler      = nullptr;
+  LRCoulombSingleton::CoulombDerivHandler = nullptr;
+  LRCoulombSingleton::this_lr_type        = LRCoulombSingleton::EWALD;
+
+  Lattice lattice;
+  lattice.BoxBConds[0] = 1;
+  lattice.BoxBConds[1] = 1;
+  lattice.BoxBConds[2] = 1;
+  lattice.R = {3.37653431, 3.37653431, -0.00674632,
+               -0.00674632, 3.37653431, 3.37653431,
+               3.36304166, 0.00674632, 3.36304166};
+  lattice.LR_dim_cutoff = 30;
+  lattice.reset();
+
+  const SimulationCell simulation_cell(lattice);
+
+  const char* hamiltonian_xml =
+      "<hamiltonian name=\"h0\" pbc=\"yes\" type=\"generic\" target=\"e\"> \
+         <pairpot type=\"coulomb\" name=\"ElecElec\" source=\"e\" target=\"e\"/> \
+         <pairpot type=\"coulomb\" name=\"IonIon\" source=\"ion0\" target=\"ion0\"/> \
+         <pairpot name=\"PseudoPot\" type=\"pseudo\" source=\"ion0\" wavefunction=\"psi0\" format=\"xml\" algorithm=\"batched\"> \
+           <pseudo elementType=\"C\" href=\"C.ccECP.xml\"/> \
+         </pairpot> \
+       </hamiltonian>";
+
+  auto run = [&](const char* label, const char* wfj_xml, StrainTensor& dE, StrainTensor& dwf) {
+    auto ions_ptr = std::make_unique<ParticleSet>(simulation_cell);
+    auto elec_ptr = std::make_unique<ParticleSet>(simulation_cell);
+    create_C_pbc_strained_particlesets(*elec_ptr, *ions_ptr);
+
+    auto sys = build_stress_test_system(std::move(ions_ptr), std::move(elec_ptr), wfj_xml, hamiltonian_xml, c);
+
+    TWFFastDerivWrapper twf;
+    sys.psi().initializeTWFFastDerivWrapper(sys.elec(), twf);
+
+    dE  = 0.0;
+    dwf = 0.0;
+    sys.ham().evaluateStrainDerivsFast(sys.elec(), sys.psi(), twf, dE, dwf);
+    print_golden_tensor(label, "dE", dE);
+    print_golden_tensor(label, "dwf", dwf);
+  };
+
+  StrainTensor dE, dwf;
+
+  SECTION("no jastrow")
+  {
+    run("noj", "qmc_strained.noj.wfj.xml", dE, dwf);
+    const double ref_dE[3][3] = {
+        {-2.184055596141620e+00, 2.357471803795551e+00, -2.224281027517164e+00},
+        {2.339304539932425e+00, 6.217205913809284e+00, 4.332804040738412e-01},
+        {-2.200195441909782e+00, 4.728968389802033e-01, 1.860883307219452e-01}};
+    check_golden_tensor(dE, ref_dE);
+    const double ref_dwf[3][3] = {
+        {0.000000000000000e+00, 0.000000000000000e+00, 0.000000000000000e+00},
+        {0.000000000000000e+00, 0.000000000000000e+00, 0.000000000000000e+00},
+        {0.000000000000000e+00, 0.000000000000000e+00, 0.000000000000000e+00}};
+    check_golden_tensor(dwf, ref_dwf);
+  }
+
+  SECTION("jastrow")
+  {
+    run("j", "qmc_strained.wfj.xml", dE, dwf);
+    const double ref_dE[3][3] = {
+        {-8.464101193496658e-01, 1.922861840117845e+00, -1.267227800518165e+00},
+        {1.902464137244468e+00, 6.968937779732432e+00, 1.060134569616366e+00},
+        {-1.246311265952533e+00, 1.098713561949017e+00, 1.252640001455437e+00}};
+    check_golden_tensor(dE, ref_dE);
+    const double ref_dwf[3][3] = {
+        {2.642843696261481e-01, -9.838911567157524e-02, -1.281068934476943e-01},
+        {-9.838911567157524e-02, 4.073741049260642e-01, 1.536207454699982e-01},
+        {-1.281068934476943e-01, 1.536207454699982e-01, 5.936627122807223e-01}};
+    check_golden_tensor(dwf, ref_dwf);
+  }
+
   LRCoulombSingleton::CoulombHandler      = nullptr;
   LRCoulombSingleton::CoulombDerivHandler = nullptr;
 }
