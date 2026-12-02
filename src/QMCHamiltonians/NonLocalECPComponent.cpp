@@ -877,18 +877,26 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContributions(
   GradVector gradphi_row(norbs);
   ValueMatrix phi_q(nknot, norbs);
   GradMatrix gradphi_q(nknot, norbs);
+  ValueMatrix lapl_q(nknot, norbs);
   std::vector<GradType> gradJ_q(nknot);
   std::vector<PosType> q_active(nknot);
+
+  // vp already holds the quadrature points (step 1).  Orbital sets that can evaluate at arbitrary positions do
+  // all knots in one call (one offload launch for splines); others are evaluated after moving the electron.
+  const bool vgl_from_vp = spo.evaluateVGLAtVirtualPositions(vp, phi_q, gradphi_q, lapl_q);
 
   for (int j = 0; j < nknot; j++)
   {
     W.makeMove(iel, deltaV_[j], false);
     q_active[j] = W.activeR(iel);
-    spo.evaluateVGL(W, iel, phi_row, gradphi_row, lapl_scratch_row);
-    for (int iorb = 0; iorb < norbs; iorb++)
+    if (!vgl_from_vp)
     {
-      phi_q(j, iorb)     = phi_row[iorb];
-      gradphi_q(j, iorb) = gradphi_row[iorb];
+      spo.evaluateVGL(W, iel, phi_row, gradphi_row, lapl_scratch_row);
+      for (int iorb = 0; iorb < norbs; iorb++)
+      {
+        phi_q(j, iorb)     = phi_row[iorb];
+        gradphi_q(j, iorb) = gradphi_row[iorb];
+      }
     }
     gradJ_q[j] = GradType(0.0);
     psi.calcJastrowRatioGrad(W, iel, gradJ_q[j]);
