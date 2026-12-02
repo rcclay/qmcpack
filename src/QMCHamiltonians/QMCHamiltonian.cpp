@@ -1449,6 +1449,20 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
   dEdStrain      = 0.0;
   wf_strain_grad = 0.0;
 
+  // Direct strain derivatives of operators that do not depend on the wavefunction: independent of the
+  // wavefunction strain pieces, and each operator returns all (mu,nu) components in one call.
+  Tensor<RealType, OHMMS_DIM> hf_direct(0.0);
+  strain_direct_timer_.start();
+  for (int i = 0; i < H.size(); ++i)
+    if (!H[i]->dependsOnWaveFunction())
+    {
+      Tensor<RealType, OHMMS_DIM> hf_tmp(0.0), pulay_tmp(0.0);
+      H[i]->evaluateStressDerivsTensor(P, psi_in, hf_tmp, pulay_tmp);
+      hf_direct += hf_tmp;
+      // For now, the pulay part is expected to be zero for the direct Coulomb terms.
+    }
+  strain_direct_timer_.stop();
+
   for (int mu = 0; mu < OHMMS_DIM; ++mu)
     for (int nu = 0; nu < OHMMS_DIM; ++nu)
     {
@@ -1498,25 +1512,8 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
       fval_dmu += dJ_val;
       strain_orbital_timer_.stop();
 
-      strain_direct_timer_.start();
+      ValueType hfdiag(hf_direct(mu, nu));
 
-      // direct strain derivative contributions from operators that do not depend on the wavefunction
-      ValueType hfdiag(0.0);
-      ValueType pulaydiag(0.0);
-
-      for (int i = 0; i < H.size(); ++i)
-        if (!H[i]->dependsOnWaveFunction())
-        {
-          ValueType hf_tmp(0.0);
-          ValueType pulay_tmp(0.0);
-          H[i]->evaluateStressDerivs(P, mu, nu, psi_in, hf_tmp, pulay_tmp);
-          hfdiag += hf_tmp;
-          pulaydiag += pulay_tmp;
-        }
-
-      strain_direct_timer_.stop();
-
-      // For now, pulaydiag is expected to be zero for the direct Coulomb terms.
       dEdStrain(mu, nu)      = std::real(fval_dmu_O + hfdiag);
       wf_strain_grad(mu, nu) = std::real(fval_dmu);
     }

@@ -717,16 +717,8 @@ void CoulombPBCAB::evalPerParticleConsts(Vector<RealType>& pp_consts_src, Vector
   }
 }
 
-void CoulombPBCAB::evaluateStressDerivs(ParticleSet& P,
-                                        const int mu,
-                                        const int nu,
-                                        TrialWaveFunction& psi,
-                                        ValueType& hf_term,
-                                        ValueType& pulay_term)
+SymTensor<CoulombPBCAB::RealType, OHMMS_DIM> CoulombPBCAB::evaluateStressTensor(ParticleSet& P)
 {
-  (void)psi;
-  pulay_term = ValueType(0.0);
-
   // The derivative handler is only built in initBreakup when forces are requested.
   // Stress needs it too, so build it on demand.
   if (!dAB)
@@ -769,9 +761,10 @@ void CoulombPBCAB::evaluateStressDerivs(ParticleSet& P,
         const RealType dfdr = (dvdr_times_r - v * rinv) * rinv;
 
         const RealType pair_pref = Zat[a] * q;
-        const RealType strain_r  = dr[mu] * dr[nu] * rinv;
 
-        stress_ab(mu, nu) += pair_pref * strain_r * dfdr;
+        for (int mu = 0; mu < OHMMS_DIM; ++mu)
+          for (int nu = mu; nu < OHMMS_DIM; ++nu)
+            stress_ab(mu, nu) += pair_pref * (dr[mu] * dr[nu] * rinv) * dfdr;
       }
     }
   }
@@ -831,7 +824,32 @@ void CoulombPBCAB::evaluateStressDerivs(ParticleSet& P,
     stress_ab += const_stress;
   }
 
-  hf_term = ValueType(stress_ab(mu, nu));
+  return stress_ab;
+}
+
+void CoulombPBCAB::evaluateStressDerivs(ParticleSet& P,
+                                        const int mu,
+                                        const int nu,
+                                        TrialWaveFunction& psi,
+                                        ValueType& hf_term,
+                                        ValueType& pulay_term)
+{
+  (void)psi;
+  pulay_term = ValueType(0.0);
+  hf_term    = ValueType(evaluateStressTensor(P)(mu, nu));
+}
+
+void CoulombPBCAB::evaluateStressDerivsTensor(ParticleSet& P,
+                                              TrialWaveFunction& psi,
+                                              Tensor<RealType, OHMMS_DIM>& hf_term,
+                                              Tensor<RealType, OHMMS_DIM>& pulay_term)
+{
+  (void)psi;
+  pulay_term = 0.0;
+  const SymTensor<RealType, OHMMS_DIM> stress_ab = evaluateStressTensor(P);
+  for (int mu = 0; mu < OHMMS_DIM; ++mu)
+    for (int nu = 0; nu < OHMMS_DIM; ++nu)
+      hf_term(mu, nu) = stress_ab(mu, nu);
 }
 /*
 void CoulombPBCAB::evaluateStressDerivs(ParticleSet& P,

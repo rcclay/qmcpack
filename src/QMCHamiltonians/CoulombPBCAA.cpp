@@ -439,6 +439,45 @@ void CoulombPBCAA::evaluateStressDerivs(ParticleSet& P,
   }
 }
 
+void CoulombPBCAA::evaluateStressDerivsTensor(ParticleSet& P,
+                                              TrialWaveFunction& psi,
+                                              Tensor<RealType, OHMMS_DIM>& hf_term,
+                                              Tensor<RealType, OHMMS_DIM>& pulay_term)
+{
+  (void)psi;
+  pulay_term = 0.0;
+
+  auto copy_out = [&hf_term](const SymTensor<RealType, OHMMS_DIM>& s) {
+    for (int mu = 0; mu < OHMMS_DIM; ++mu)
+      for (int nu = 0; nu < OHMMS_DIM; ++nu)
+        hf_term(mu, nu) = s(mu, nu);
+  };
+
+  if (is_active)
+  {
+    // electron-electron: depends on the electron configuration, compute once for all components
+    copy_out(evaluateStressTensor(P));
+    return;
+  }
+
+  // ion-ion: constant while the ions and the lattice do not change
+  const auto& lattice_R = Ps.getLattice().R;
+  bool cache_ok         = ion_stress_cache_valid_ && ion_stress_cache_R_.size() == Ps.R.size();
+  for (int mu = 0; cache_ok && mu < OHMMS_DIM; ++mu)
+    for (int nu = 0; nu < OHMMS_DIM; ++nu)
+      cache_ok = cache_ok && ion_stress_cache_lattice_(mu, nu) == lattice_R(mu, nu);
+  for (int i = 0; cache_ok && i < Ps.R.size(); ++i)
+    cache_ok = ion_stress_cache_R_[i] == Ps.R[i];
+  if (!cache_ok)
+  {
+    ion_stress_cache_         = evaluateStressTensor(Ps);
+    ion_stress_cache_R_       = Ps.R;
+    ion_stress_cache_lattice_ = lattice_R;
+    ion_stress_cache_valid_   = true;
+  }
+  copy_out(ion_stress_cache_);
+}
+
 #if !defined(REMOVE_TRACEMANAGER)
 CoulombPBCAA::Return_t CoulombPBCAA::evaluate_sp(ParticleSet& P)
 {
