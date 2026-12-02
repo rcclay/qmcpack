@@ -18,6 +18,7 @@
 #include "NonLocalECPotential.h"
 
 #include <optional>
+#include <stdexcept>
 
 #include <DistanceTable.h>
 #include <IteratorUtility.h>
@@ -546,6 +547,11 @@ void NonLocalECPotential::evaluateOneBodyOpMatrixStrainDerivs(ParticleSet& P,
                                                               const TWFFastDerivWrapper& psi,
                                                               StrainBMatrices& Bstrain)
 {
+  if (!vp_)
+    throw std::runtime_error("NonLocalECPotential::evaluateOneBodyOpMatrixStrainDeriv requires a "
+                             "VirtualParticleSet. Set algorithm=\"batched\" on the pseudopotential pairpot "
+                             "when using the strain estimator.");
+
   bool keepGrid = true;
   for (int ipp = 0; ipp < PPset.size(); ipp++)
     if (PPset[ipp])
