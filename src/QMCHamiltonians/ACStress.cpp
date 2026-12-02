@@ -33,11 +33,16 @@ namespace
  *  step.  The strain kernels read the host tables.  Components running with offload create their tables
  *  with DTModes::ALL_OFF (host copy not maintained), so without this a full ParticleSet::update() would be
  *  needed before every evaluation.  Modes are OR'ed, so this only adds work for tables that need it.
+ *
+ *  Only tables that still lack the mode are touched: ParticleSet::addTable logs and flushes the log stream,
+ *  which must not happen on every evaluation from concurrent crowd threads.  The ParticleSet copy
+ *  constructor copies table modes, so clones inherit the request made at construction.
  */
 void requestHostDistanceTables(ParticleSet& P)
 {
   for (int i = 0; i < P.getNumDistTables(); ++i)
-    P.addTable(P.getDistTable(i).get_origin(), DTModes::NEED_FULL_TABLE_ON_HOST_AFTER_DONEPBYP);
+    if (!(P.getDistTable(i).getModes() & DTModes::NEED_FULL_TABLE_ON_HOST_AFTER_DONEPBYP))
+      P.addTable(P.getDistTable(i).get_origin(), DTModes::NEED_FULL_TABLE_ON_HOST_AFTER_DONEPBYP);
 }
 } // namespace
 
@@ -111,8 +116,9 @@ ACStress::Return_t ACStress::evaluate(TrialWaveFunction& psi, ParticleSet& P)
 
   TWFFastDerivWrapper& psiwrapper_ = psi.getOrCreateTWFFastDerivWrapper(P);
 
-  // Tables created after this operator was constructed (operator input order is arbitrary) are covered
-  // from the next particle-by-particle step on.  Cheap and idempotent.
+  // The constructor already made the request, and walker clones inherit table modes from their prototype, so this
+  // is normally a cheap check that does nothing.  It only matters for a table created after this operator was
+  // constructed (operator input order is arbitrary), which is then covered from the next step on.
   requestHostDistanceTables(P);
 
   // For now, interpret the fast Hamiltonian kernel outputs as:
