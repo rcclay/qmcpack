@@ -811,22 +811,22 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixdRContribution(ParticleSet& W,
       dB[idim][sid][thisEIndex][iorb] += RealType(-1.0) * gpot[iorb][idim] - glpoly[iorb][idim] + gwfn[iorb][idim];
 }
 
-void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContribution(ParticleSet& W,
-		                                                     VirtualParticleSet& vp,
-                                                                     const int iat,
-                                                                     const TWFFastDerivWrapper& psi,
-                                                                     const int iel,
-                                                                     const RealType r,
-                                                                     const PosType& dr,
-                                                                     const int mu,
-                                                                     const int nu,
-                                                                     std::vector<ValueMatrix>& Bstrain)
+void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContributions(
+    ParticleSet& W,
+    VirtualParticleSet& vp,
+    const int iat,
+    const TWFFastDerivWrapper& psi,
+    const int iel,
+    const RealType r,
+    const PosType& dr,
+    std::array<std::vector<ValueMatrix>, OHMMS_DIM * OHMMS_DIM>& Bstrain)
 {
   using ValueVector = SPOSet::ValueVector;
   using GradVector  = SPOSet::GradVector;
 
   constexpr RealType czero(0);
   constexpr RealType cone(1);
+  constexpr int ncomp = OHMMS_DIM * OHMMS_DIM;
 
   const IndexType gid        = W.getGroupID(iel);
   const IndexType sid        = psi.getTWFGroupIndex(gid);
@@ -836,44 +836,25 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContribution(ParticleSet
 
   SPOSet& spo(*psi.getSPOSet(sid));
 
-  ValueVector phi_row, dphi_explicit_row, lapl_scratch_row;
-  GradVector gradphi_row;
-
-  phi_row.resize(norbs);
-  dphi_explicit_row.resize(norbs);
-  lapl_scratch_row.resize(norbs);
-  gradphi_row.resize(norbs);
-
   buildQuadraturePointDeltaPosAndPartialPotential(r, dr, deltaV_, knot_pots_);
 
   const RealType rinv = cone / r;
-  const RealType drad_strain = dr[mu] * dr[nu] * rinv;
+  const RealType drad_strain_unit = rinv; // drad_strain(mu,nu) = dr[mu] * dr[nu] * rinv
 
   // --------------------------------------------------------------------
-  // 1. Get all Jastrow ratios and pure strain derivative ratios through VP
+  // 1. Jastrow ratios and pure strain derivative ratios through the VP, per component
   // --------------------------------------------------------------------
-  std::vector<ValueType> jratios;
-  std::vector<ValueType> djratios_pure;
-
-  jratios.resize(nknot);
-  djratios_pure.resize(nknot);
-  // NOTE:
-  // This requires access to a VirtualParticleSet corresponding to W.
-  // If you already have one in the caller or component context, use it.
-  // Example sketch:
-  //
-  //   vp.makeMoves(W, iel, deltaV_, true, iat);
-  //   psi.evaluateJastrowStrainDerivRatios(vp, mu, nu, jratios, djratios_pure);
-  //
-  // Here I leave vp as a placeholder because your current function signature
-  // does not pass it in. You will need either:
-  //   (a) a VirtualParticleSet& argument here
-  //   or
-  //   (b) local construction if you have the right context
-  //
- // VirtualParticleSet vp(W);
   vp.makeMoves(W, iel, deltaV_, true, iat);
-  psi.evaluateJastrowStrainDerivRatios(vp, mu, nu, jratios, djratios_pure);
+  std::array<std::vector<ValueType>, ncomp> jratios, djratios_pure;
+  for (int mu = 0; mu < OHMMS_DIM; ++mu)
+    for (int nu = 0; nu < OHMMS_DIM; ++nu)
+    {
+      auto& jr  = jratios[mu * OHMMS_DIM + nu];
+      auto& djr = djratios_pure[mu * OHMMS_DIM + nu];
+      jr.resize(nknot);
+      djr.resize(nknot);
+      psi.evaluateJastrowStrainDerivRatios(vp, mu, nu, jr, djr);
+    }
 
   // --------------------------------------------------------------------
   // 2. Radial potential values and derivatives
@@ -886,109 +867,113 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContribution(ParticleSet
   }
 
   // --------------------------------------------------------------------
-  // 3. Loop over quadrature points
+  // 3. Quantities at each quadrature point that do not depend on (mu,nu):
+  //    orbital values and gradients, Jastrow gradient and the moved position.
+  //    The explicit orbital strain derivative at q is -q[mu] * grad_nu phi(q), which is what
+  //    SPOSet::evaluateGradStrain(..., strained_coordinates=false) returns, so it is built from the
+  //    gradient obtained here instead of re-evaluating the orbitals for every component.
   // --------------------------------------------------------------------
+  ValueVector phi_row(norbs), lapl_scratch_row(norbs);
+  GradVector gradphi_row(norbs);
+  ValueMatrix phi_q(nknot, norbs);
+  GradMatrix gradphi_q(nknot, norbs);
+  std::vector<GradType> gradJ_q(nknot);
+  std::vector<PosType> q_active(nknot);
+
   for (int j = 0; j < nknot; j++)
   {
-    // Move electron to q_alpha only for the quantities that still need
-    // explicit moved-point access (orbital VGL, explicit dphi, grad_q J)
     W.makeMove(iel, deltaV_[j], false);
-
-    // Orbital value/gradient at q_alpha
+    q_active[j] = W.activeR(iel);
     spo.evaluateVGL(W, iel, phi_row, gradphi_row, lapl_scratch_row);
-
-    // Explicit orbital strain derivative at q_alpha
-    ValueMatrix dphi_mat(1, norbs);
-    spo.evaluateGradStrain(W, iel, iel + 1, mu, nu, dphi_mat,false);
     for (int iorb = 0; iorb < norbs; iorb++)
-      dphi_explicit_row[iorb] = dphi_mat(0, iorb);
-
-    // Jastrow gradient at q_alpha from ratioGrad
-    GradType gradJ_q(0.0);
-    psi.calcJastrowRatioGrad(W, iel, gradJ_q);
-
-    // Undo move
+    {
+      phi_q(j, iorb)     = phi_row[iorb];
+      gradphi_q(j, iorb) = gradphi_row[iorb];
+    }
+    gradJ_q[j] = GradType(0.0);
+    psi.calcJastrowRatioGrad(W, iel, gradJ_q[j]);
     W.rejectMove(iel);
-
-    const ValueType jratio        = jratios[j];
-    const ValueType djratio_pure  = djratios_pure[j];
-
-    // ----------------------------------------------------------------
-    // 4. Extra quadrature correction for Jastrow ratio derivative
-    //    Delta q . grad_q J
-    // ----------------------------------------------------------------
-    const PosType u = rrotsgrid_m[j];
-    const RealType zz = dot(dr, u) * rinv;
-
-    // Delta q = dq_actual - dq_affine
-    GradType delta_q_extra(0.0);
-    delta_q_extra[mu] -= r * u[nu];
-    for (int idim = 0; idim < OHMMS_DIM; ++idim)
-      delta_q_extra[idim] += u[idim] * drad_strain;
-
-    const ValueType extra_jratio_term = jratio * dot(gradJ_q, delta_q_extra);
-
-    const ValueType djratio = djratio_pure + extra_jratio_term;
-    // ----------------------------------------------------------------
-    // 5. Angular derivative pieces
-    // ----------------------------------------------------------------
-    lpol[0]  = cone;
-    dlpol[0] = czero;
-    RealType lpolprev  = czero;
-    RealType dlpolprev = czero;
-    for (int l = 0; l < lmax; l++)
-    {
-      lpol[l + 1]  = (Lfactor1[l] * zz * lpol[l] - l * lpolprev) * Lfactor2[l];
-      dlpol[l + 1] = (Lfactor1[l] * (zz * dlpol[l] + lpol[l]) - l * dlpolprev) * Lfactor2[l];
-      lpolprev     = lpol[l];
-      dlpolprev    = dlpol[l];
-    }
-
-    const RealType dcosth =
-        u[mu] * dr[nu] * rinv
-        - zz * dr[mu] * dr[nu] * rinv * rinv;
-
-    // dq / d epsilon for orbital term
-    // ion_pos = r_i - dr, evaluated at reference configuration
-    const PosType ion_pos = W.R[iel] - dr;
-
-    GradType dq(0.0);
-    dq[mu] += ion_pos[nu];
-    for (int idim = 0; idim < OHMMS_DIM; ++idim)
-      dq[idim] += u[idim] * drad_strain;
-    // ----------------------------------------------------------------
-    // 6. Accumulate into Bstrain
-    // ----------------------------------------------------------------
-    for (int iorb = 0; iorb < norbs; iorb++)
-    {
-      ValueType total_contrib = ValueType(0.0);
-
-      const ValueType phi_q  = phi_row[iorb];
-      const ValueType dphi_q = dphi_explicit_row[iorb] + dot(gradphi_row[iorb], dq);
-
-      for (int l = 0; l < nchannel; l++)
-      {
-        const int lchan = angpp_m[l];
-
-        const RealType vterm =
-            dvrad_loc[l] * drad_strain * lpol[lchan] * sgridweight_m[j];
-
-        const RealType pterm =
-            vrad_loc[l] * dlpol[lchan] * dcosth * sgridweight_m[j];
-
-        const RealType base_pref =
-            vrad_loc[l] * lpol[lchan] * sgridweight_m[j];
-
-        total_contrib +=
-            ValueType(vterm) * jratio * phi_q
-          + ValueType(pterm) * jratio * phi_q
-          + ValueType(base_pref) * djratio * phi_q
-          + ValueType(base_pref) * jratio * dphi_q;
-      }
-
-      Bstrain[sid][thisIndex][iorb] += total_contrib;
-    }
   }
+
+  // --------------------------------------------------------------------
+  // 4. Accumulate every component
+  // --------------------------------------------------------------------
+  for (int mu = 0; mu < OHMMS_DIM; ++mu)
+    for (int nu = 0; nu < OHMMS_DIM; ++nu)
+    {
+      const int comp             = mu * OHMMS_DIM + nu;
+      const RealType drad_strain = dr[mu] * dr[nu] * drad_strain_unit;
+      auto& Bcomp                = Bstrain[comp][sid];
+
+      for (int j = 0; j < nknot; j++)
+      {
+        const ValueType jratio       = jratios[comp][j];
+        const ValueType djratio_pure = djratios_pure[comp][j];
+
+        // Extra quadrature correction for the Jastrow ratio derivative: Delta q . grad_q J
+        const PosType u   = rrotsgrid_m[j];
+        const RealType zz = dot(dr, u) * rinv;
+
+        // Delta q = dq_actual - dq_affine
+        GradType delta_q_extra(0.0);
+        delta_q_extra[mu] -= r * u[nu];
+        for (int idim = 0; idim < OHMMS_DIM; ++idim)
+          delta_q_extra[idim] += u[idim] * drad_strain;
+
+        const ValueType extra_jratio_term = jratio * dot(gradJ_q[j], delta_q_extra);
+
+        const ValueType djratio = djratio_pure + extra_jratio_term;
+
+        // Angular derivative pieces
+        lpol[0]  = cone;
+        dlpol[0] = czero;
+        RealType lpolprev  = czero;
+        RealType dlpolprev = czero;
+        for (int l = 0; l < lmax; l++)
+        {
+          lpol[l + 1]  = (Lfactor1[l] * zz * lpol[l] - l * lpolprev) * Lfactor2[l];
+          dlpol[l + 1] = (Lfactor1[l] * (zz * dlpol[l] + lpol[l]) - l * dlpolprev) * Lfactor2[l];
+          lpolprev     = lpol[l];
+          dlpolprev    = dlpol[l];
+        }
+
+        const RealType dcosth = u[mu] * dr[nu] * rinv - zz * dr[mu] * dr[nu] * rinv * rinv;
+
+        // dq / d epsilon for the orbital term: ion_pos = r_i - dr, at the reference configuration
+        const PosType ion_pos = W.R[iel] - dr;
+
+        GradType dq(0.0);
+        dq[mu] += ion_pos[nu];
+        for (int idim = 0; idim < OHMMS_DIM; ++idim)
+          dq[idim] += u[idim] * drad_strain;
+
+        for (int iorb = 0; iorb < norbs; iorb++)
+        {
+          ValueType total_contrib = ValueType(0.0);
+
+          const ValueType phi_qj = phi_q(j, iorb);
+          // explicit orbital strain derivative at q (SPOSet::evaluateGradStrain, strained_coordinates=false)
+          const ValueType dphi_explicit = -ValueType(q_active[j][mu]) * gradphi_q(j, iorb)[nu];
+          const ValueType dphi_q        = dphi_explicit + dot(gradphi_q(j, iorb), dq);
+
+          for (int l = 0; l < nchannel; l++)
+          {
+            const int lchan = angpp_m[l];
+
+            const RealType vterm = dvrad_loc[l] * drad_strain * lpol[lchan] * sgridweight_m[j];
+
+            const RealType pterm = vrad_loc[l] * dlpol[lchan] * dcosth * sgridweight_m[j];
+
+            const RealType base_pref = vrad_loc[l] * lpol[lchan] * sgridweight_m[j];
+
+            total_contrib += ValueType(vterm) * jratio * phi_qj + ValueType(pterm) * jratio * phi_qj +
+                ValueType(base_pref) * djratio * phi_qj + ValueType(base_pref) * jratio * dphi_q;
+          }
+
+          Bcomp[thisIndex][iorb] += total_contrib;
+        }
+      }
+    }
 }
 
 ///Randomly rotate sgrid_m

@@ -1365,7 +1365,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
   std::vector<ValueMatrix> dM_;
   std::vector<GradMatrix> dGradM_;
   std::vector<ValueMatrix> dLaplM_;
-  std::vector<ValueMatrix> dB_;
   std::vector<ValueMatrix> dM_gs_;
   std::vector<ValueMatrix> dB_gs_;
 
@@ -1382,7 +1381,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
     dM_.resize(ngroups);
     dGradM_.resize(ngroups);
     dLaplM_.resize(ngroups);
-    dB_.resize(ngroups);
     dM_gs_.resize(ngroups);
     dB_gs_.resize(ngroups);
 
@@ -1408,7 +1406,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
       dM_[sid].resize(nptcls, norbs);
       dGradM_[sid].resize(nptcls, norbs);
       dLaplM_[sid].resize(nptcls, norbs);
-      dB_[sid].resize(nptcls, norbs);
 
       dM_gs_[sid].resize(nptcls, nptcls);
       dB_gs_[sid].resize(nptcls, nptcls);
@@ -1425,7 +1422,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
 
     psi_wrapper_in.wipeMatrices(dM_);
     psi_wrapper_in.wipeMatrices(dLaplM_);
-    psi_wrapper_in.wipeMatrices(dB_);
     psi_wrapper_in.wipeMatrices(dM_gs_);
     psi_wrapper_in.wipeMatrices(dB_gs_);
   }
@@ -1465,6 +1461,25 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
     }
   strain_direct_timer_.stop();
 
+  // Strain derivatives of the operator B matrices for all components, built once: the orbital and
+  // Jastrow quantities they share do not depend on (mu,nu).
+  OperatorBase::StrainBMatrices dB_all;
+  strain_opB_timer_.start();
+  for (auto& dB_comp : dB_all)
+  {
+    dB_comp.resize(ngroups);
+    for (int gid = 0; gid < ngroups; gid++)
+    {
+      const int sid = psi_wrapper_in.getTWFGroupIndex(gid);
+      dB_comp[sid].resize(P.last(gid) - P.first(gid), psi_wrapper_in.numOrbitals(sid));
+    }
+    psi_wrapper_in.wipeMatrices(dB_comp);
+  }
+  for (int i = 0; i < H.size(); ++i)
+    if (H[i]->dependsOnWaveFunction())
+      H[i]->evaluateOneBodyOpMatrixStrainDerivs(P, psi_wrapper_in, dB_all);
+  strain_opB_timer_.stop();
+
   for (int mu = 0; mu < OHMMS_DIM; ++mu)
     for (int nu = 0; nu < OHMMS_DIM; ++nu)
     {
@@ -1485,7 +1500,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
       // zero derivative buffers
       psi_wrapper_in.wipeMatrices(dM_);
       psi_wrapper_in.wipeMatrices(dLaplM_);
-      psi_wrapper_in.wipeMatrices(dB_);
       psi_wrapper_in.wipeMatrices(dM_gs_);
       psi_wrapper_in.wipeMatrices(dB_gs_);
 
@@ -1493,17 +1507,9 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
       psi_wrapper_in.getStrainGradM(P, mu, nu, dM_, dGradM_, dLaplM_);
       strain_orbital_timer_.stop();
 
-      strain_opB_timer_.start();
-
-      // operator strain derivative B matrices for wavefunction-dependent operators
-      for (int i = 0; i < H.size(); ++i)
-        if (H[i]->dependsOnWaveFunction())
-          H[i]->evaluateOneBodyOpMatrixStrainDeriv(P, psi_wrapper_in, mu, nu, dB_);
-      strain_opB_timer_.stop();
-
       // GS slices
       psi_wrapper_in.getGSMatrices(dM_, dM_gs_);
-      psi_wrapper_in.getGSMatrices(dB_, dB_gs_);
+      psi_wrapper_in.getGSMatrices(dB_all[mu * OHMMS_DIM + nu], dB_gs_);
 
       strain_orbital_timer_.start();
       // determinant contribution from wavefunction-dependent operators

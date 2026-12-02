@@ -542,11 +542,9 @@ void NonLocalECPotential::evaluateOneBodyOpMatrixForceDeriv(ParticleSet& P,
   }
 }
 
-void NonLocalECPotential::evaluateOneBodyOpMatrixStrainDeriv(ParticleSet& P,
-                                                             const TWFFastDerivWrapper& psi,
-                                                             const int mu,
-                                                             const int nu,
-                                                             std::vector<ValueMatrix>& Bstrain)
+void NonLocalECPotential::evaluateOneBodyOpMatrixStrainDerivs(ParticleSet& P,
+                                                              const TWFFastDerivWrapper& psi,
+                                                              StrainBMatrices& Bstrain)
 {
   bool keepGrid = true;
   for (int ipp = 0; ipp < PPset.size(); ipp++)
@@ -563,10 +561,36 @@ void NonLocalECPotential::evaluateOneBodyOpMatrixStrainDeriv(ParticleSet& P,
       const auto& displ = myTable.getDisplRow(jel);
       for (int iat = 0; iat < PP.size(); iat++)
         if (PP[iat] != nullptr && dist[iat] < PP[iat]->getRmax())
-          PP[iat]->evaluateOneBodyOpMatrixStrainContribution(P,*vp_, iat, psi, jel, dist[iat], -displ[iat], mu, nu,
-                                                             Bstrain);
+          PP[iat]->evaluateOneBodyOpMatrixStrainContributions(P, *vp_, iat, psi, jel, dist[iat], -displ[iat],
+                                                              Bstrain);
     }
   }
+}
+
+void NonLocalECPotential::evaluateOneBodyOpMatrixStrainDeriv(ParticleSet& P,
+                                                             const TWFFastDerivWrapper& psi,
+                                                             const int mu,
+                                                             const int nu,
+                                                             std::vector<ValueMatrix>& Bstrain)
+{
+  // Single-component entry point: evaluate every component into scratch matrices shaped like Bstrain,
+  // then add the requested one.
+  StrainBMatrices scratch;
+  for (auto& comp : scratch)
+  {
+    comp.resize(Bstrain.size());
+    for (size_t ig = 0; ig < Bstrain.size(); ++ig)
+    {
+      comp[ig].resize(Bstrain[ig].rows(), Bstrain[ig].cols());
+      comp[ig] = ValueType(0.0);
+    }
+  }
+  evaluateOneBodyOpMatrixStrainDerivs(P, psi, scratch);
+  const auto& mine = scratch[mu * OHMMS_DIM + nu];
+  for (size_t ig = 0; ig < Bstrain.size(); ++ig)
+    for (int i = 0; i < Bstrain[ig].rows(); ++i)
+      for (int j = 0; j < Bstrain[ig].cols(); ++j)
+        Bstrain[ig](i, j) += mine[ig](i, j);
 }
 
 int NonLocalECPotential::makeNonLocalMovesPbyP(TrialWaveFunction& psi, ParticleSet& P, NonLocalTOperator& move_op)

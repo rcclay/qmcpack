@@ -100,6 +100,10 @@ public:
                                           const int nu,
                                           std::vector<ValueMatrix>& Bstrain) override;
 
+  void evaluateOneBodyOpMatrixStrainDerivs(ParticleSet& P,
+                                           const TWFFastDerivWrapper& psi,
+                                           StrainBMatrices& Bstrain) override;
+
   /** make non local moves with particle-by-particle moves
    * @param psi trial wavefunction
    * @param P particle set

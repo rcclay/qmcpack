@@ -130,6 +130,10 @@ public:
                                          const TWFFastDerivWrapper& psi,
                                          const int mu, const int nu,
                                          std::vector<ValueMatrix>& Bstrain) override;
+
+  void evaluateOneBodyOpMatrixStrainDerivs(ParticleSet& P,
+                                           const TWFFastDerivWrapper& psi,
+                                           StrainBMatrices& Bstrain) override;
 #if !defined(REMOVE_TRACEMANAGER)
   Return_t evaluate_sp(ParticleSet& P);
 #endif
