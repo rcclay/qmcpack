@@ -13,6 +13,7 @@
 #include "OhmmsData/AttributeSet.h"
 #include "QMCWaveFunctions/TWFFastDerivWrapper.h"
 #include "CPU/VectorOps.h"
+#include "Particle/DistanceTable.h"
 
 namespace qmcplusplus
 {
@@ -24,6 +25,20 @@ constexpr std::array<std::pair<int, int>, 6> symm_pairs = {{
     {0, 2},
     {1, 2}
 }};
+
+namespace
+{
+/** Ask for every distance table of P to be brought up to date on the host after each particle-by-particle
+ *  step.  The strain kernels read the host tables.  Components running with offload create their tables
+ *  with DTModes::ALL_OFF (host copy not maintained), so without this a full ParticleSet::update() would be
+ *  needed before every evaluation.  Modes are OR'ed, so this only adds work for tables that need it.
+ */
+void requestHostDistanceTables(ParticleSet& P)
+{
+  for (int i = 0; i < P.getNumDistTables(); ++i)
+    P.addTable(P.getDistTable(i).get_origin(), DTModes::NEED_FULL_TABLE_ON_HOST_AFTER_DONEPBYP);
+}
+} // namespace
 
 ACStress::ACStress(ParticleSet& target, TrialWaveFunction& psi_in, QMCHamiltonian& H)
     : ham_(H),
@@ -38,6 +53,7 @@ ACStress::ACStress(ParticleSet& target, TrialWaveFunction& psi_in, QMCHamiltonia
   wf_strain_grad_ = 0.0;
 
   psi_in.getOrCreateTWFFastDerivWrapper(target);
+  requestHostDistanceTables(target);
 }
 
 std::unique_ptr<OperatorBase> ACStress::makeClone(ParticleSet& qp, TrialWaveFunction& psi) const
@@ -85,6 +101,10 @@ ACStress::Return_t ACStress::evaluate(TrialWaveFunction& psi, ParticleSet& P)
 
   TWFFastDerivWrapper& psiwrapper_ = psi.getOrCreateTWFFastDerivWrapper(P);
 
+  // Tables created after this operator was constructed (operator input order is arbitrary) are covered
+  // from the next particle-by-particle step on.  Cheap and idempotent.
+  requestHostDistanceTables(P);
+
   // For now, interpret the fast Hamiltonian kernel outputs as:
   //   hf_stress_      <- operator derivative contribution d/dε (O Psi / Psi)
   //   wf_strain_grad_ <- d/dε log(Psi)
@@ -94,8 +114,8 @@ ACStress::Return_t ACStress::evaluate(TrialWaveFunction& psi, ParticleSet& P)
   //   pulay = hf - E * wf_grad
   //
   // but in this first implementation we store the raw outputs separately.
-  // evaluate() runs in the auxiliary-Hamiltonian stage, right after the physical operators have
-  // used P's distance tables and structure factor, so they need not be recomputed here.
+  // evaluate() runs in the auxiliary-Hamiltonian stage after donePbyP.  The host distance tables are current
+  // (requestHostDistanceTables) and so is the structure factor, so a full P.update() is not needed.
   ham_.evaluateStrainDerivsFast(P, psi, psiwrapper_, hf_stress_, wf_strain_grad_, false);
 
   // In this first fast-only implementation, pulay_stress_ is not separately
