@@ -1364,8 +1364,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
 
   // flat strain-derivative matrices
   std::vector<ValueMatrix> dM_;
-  std::vector<GradMatrix> dGradM_;
-  std::vector<ValueMatrix> dLaplM_;
   std::vector<ValueMatrix> dB_gs_;
 
   {
@@ -1379,8 +1377,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
     Minv_Mv_.resize(ngroups);
 
     dM_.resize(ngroups);
-    dGradM_.resize(ngroups);
-    dLaplM_.resize(ngroups);
     dB_gs_.resize(ngroups);
 
     for (int gid = 0; gid < ngroups; gid++)
@@ -1403,8 +1399,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
       X_[sid].resize(nptcls, nptcls);
 
       dM_[sid].resize(nptcls, norbs);
-      dGradM_[sid].resize(nptcls, norbs);
-      dLaplM_[sid].resize(nptcls, norbs);
 
       dB_gs_[sid].resize(nptcls, nptcls);
     }
@@ -1419,7 +1413,6 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
     psi_wrapper_in.wipeMatrices(Minv_Mv_);
 
     psi_wrapper_in.wipeMatrices(dM_);
-    psi_wrapper_in.wipeMatrices(dLaplM_);
     psi_wrapper_in.wipeMatrices(dB_gs_);
   }
 
@@ -1438,7 +1431,9 @@ void QMCHamiltonian::evaluateStrainDerivsFast(ParticleSet& P,
     for (int nu = 0; nu < OHMMS_DIM; ++nu)
     {
       auto& dM_gs_c = dM_gs_all[mu * OHMMS_DIM + nu];
-      psi_wrapper_in.getStrainGradM(P, mu, nu, dM_, dGradM_, dLaplM_);
+      // Only dM is used here.  The values-only overload returns the same dM (zero in the strained-coordinate
+      // convention) without evaluating the orbitals; gradients/laplacians are built by the kinetic operator.
+      psi_wrapper_in.getStrainGradM(P, mu, nu, dM_);
       psi_wrapper_in.getGSMatrices(dM_, dM_gs_c);
       for (const auto& m : dM_gs_c)
         for (size_t k = 0; k < m.size() && dM_is_zero; ++k)
