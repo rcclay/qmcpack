@@ -552,6 +552,11 @@ void NonLocalECPotential::evaluateOneBodyOpMatrixStrainDerivs(ParticleSet& P,
                              "VirtualParticleSet. Set algorithm=\"batched\" on the pseudopotential pairpot "
                              "when using the strain estimator.");
 
+  // The strain kernels read the virtual-move distance tables only on the host (Jastrow strain ratios); offload
+  // tables would cost two kernel launches per electron-ion pair.  Same table order as vp_.
+  if (!strain_vp_)
+    strain_vp_ = std::make_unique<VirtualParticleSet>(P, vp_->getNumDistTables(), true);
+
   bool keepGrid = true;
   for (int ipp = 0; ipp < PPset.size(); ipp++)
     if (PPset[ipp])
@@ -567,7 +572,7 @@ void NonLocalECPotential::evaluateOneBodyOpMatrixStrainDerivs(ParticleSet& P,
       const auto& displ = myTable.getDisplRow(jel);
       for (int iat = 0; iat < PP.size(); iat++)
         if (PP[iat] != nullptr && dist[iat] < PP[iat]->getRmax())
-          PP[iat]->evaluateOneBodyOpMatrixStrainContributions(P, *vp_, iat, psi, jel, dist[iat], -displ[iat],
+          PP[iat]->evaluateOneBodyOpMatrixStrainContributions(P, *strain_vp_, iat, psi, jel, dist[iat], -displ[iat],
                                                               Bstrain);
     }
   }
