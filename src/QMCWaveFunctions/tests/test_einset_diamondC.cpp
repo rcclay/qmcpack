@@ -150,6 +150,15 @@ void test_einset_diamond_1x1x1(bool use_offload, int distributed_ranks = 1, int 
     SPOSet::GradMatrix dpsiVP(nvp, psi_size);
     REQUIRE(spo->evaluateVGLAtVirtualPositions(vp, psiVP, dpsiVP, d2psiVP));
 
+    // evaluateVGLAtPositions (arbitrary positions, offload splines only): same positions as the virtual set
+    std::vector<ParticleSet::PosType> positions;
+    for (const auto& d : deltaV)
+      positions.push_back(elec_.R[1] + d);
+    SPOSet::ValueMatrix psiPos(nvp, psi_size), d2psiPos(nvp, psi_size);
+    SPOSet::GradMatrix dpsiPos(nvp, psi_size);
+    const bool have_pos = spo->evaluateVGLAtPositions(positions, psiPos, dpsiPos, d2psiPos);
+    CHECK(have_pos == use_offload);
+
     SPOSet::ValueVector psi_ref(psi_size), d2psi_ref(psi_size);
     SPOSet::GradVector dpsi_ref(psi_size);
     for (int k = 0; k < nvp; ++k)
@@ -160,6 +169,15 @@ void test_einset_diamond_1x1x1(bool use_offload, int distributed_ranks = 1, int 
       for (int iorb = 0; iorb < psi_size; ++iorb)
       {
         CAPTURE(k, iorb);
+        if (have_pos)
+        {
+          CHECK(std::real(psiPos[k][iorb]) == Approx(std::real(psi_ref[iorb])).epsilon(1e-5).margin(1e-6));
+          CHECK(std::imag(psiPos[k][iorb]) == Approx(std::imag(psi_ref[iorb])).epsilon(1e-5).margin(1e-6));
+          CHECK(std::real(d2psiPos[k][iorb]) == Approx(std::real(d2psi_ref[iorb])).epsilon(1e-5).margin(1e-5));
+          for (int idim = 0; idim < OHMMS_DIM; ++idim)
+            CHECK(std::real(dpsiPos[k][iorb][idim]) ==
+                  Approx(std::real(dpsi_ref[iorb][idim])).epsilon(1e-5).margin(1e-6));
+        }
         if (use_offload)
         {
           CHECK(std::real(psiVP[k][iorb]) == Approx(std::real(psi_ref[iorb])).epsilon(1e-5).margin(1e-6));

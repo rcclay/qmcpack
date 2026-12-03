@@ -237,6 +237,18 @@ public:
     return false;
   }
 
+  /** evaluate values, gradients and laplacians at arbitrary positions (row k of the outputs for positions[k]),
+   *  in as few calls as the implementation can.  Only for orbital sets whose evaluation depends on the position alone.
+   *  @return false if not supported (default); the caller must then use another path.
+   */
+  virtual bool evaluateVGLAtPositions(const std::vector<PosType>& positions,
+                                      ValueMatrix& psi,
+                                      GradMatrix& dpsi,
+                                      ValueMatrix& d2psi)
+  {
+    return false;
+  }
+
   /** evaluate determinant ratios for virtual moves, specifically for Spinor SPOSets
    * @param VP virtual particle set
    * @param psi values of the SPO, used as a scratch space if needed
