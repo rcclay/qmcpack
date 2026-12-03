@@ -279,6 +279,10 @@ public:
                                  const int nu,
                                  std::vector<ValueType>& ratios,
                                  std::vector<ValueType>& dratios) override;
+
+  void evaluateStrainDerivRatiosAll(const VirtualParticleSet& VP,
+                                    std::vector<ValueType>& ratios,
+                                    std::array<std::vector<ValueType>, OHMMS_DIM * OHMMS_DIM>& dratios) override;
 };
 
 extern template class TwoBodyJastrow<BsplineFunctor<QMCTraits::RealType>>;

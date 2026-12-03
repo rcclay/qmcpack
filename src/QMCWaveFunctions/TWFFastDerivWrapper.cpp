@@ -181,6 +181,48 @@ void TWFFastDerivWrapper::evaluateJastrowStrainDerivRatios(const VirtualParticle
   }
 }
 
+void TWFFastDerivWrapper::evaluateJastrowStrainDerivRatiosAll(
+    const VirtualParticleSet& VP,
+    std::vector<ValueType>& ratios,
+    std::array<std::vector<ValueType>, OHMMS_DIM * OHMMS_DIM>& dratios) const
+{
+  const int nvp = VP.getTotalNum();
+
+  ratios.resize(nvp);
+  std::fill(ratios.begin(), ratios.end(), ValueType(1.0));
+  for (auto& d : dratios)
+  {
+    d.resize(nvp);
+    std::fill(d.begin(), d.end(), ValueType(0.0));
+  }
+
+  std::vector<ValueType> ratios_comp(nvp);
+  std::array<std::vector<ValueType>, OHMMS_DIM * OHMMS_DIM> dratios_comp;
+  for (auto& d : dratios_comp)
+    d.resize(nvp);
+
+  for (int ic = 0; ic < jastrow_list_.size(); ++ic)
+  {
+    auto* jcomp = jastrow_list_[ic];
+    if (jcomp == nullptr)
+      continue;
+
+    jcomp->evaluateStrainDerivRatiosAll(VP, ratios_comp, dratios_comp);
+
+    for (int k = 0; k < nvp; ++k)
+    {
+      const ValueType ratio_old  = ratios[k];
+      const ValueType ratio_comp = ratios_comp[k];
+
+      // Product rule, per component:
+      // new_dratio = old_dratio * ratio_comp + old_ratio * dratio_comp
+      for (int c = 0; c < OHMMS_DIM * OHMMS_DIM; ++c)
+        dratios[c][k] = dratios[c][k] * ratio_comp + ratio_old * dratios_comp[c][k];
+      ratios[k] = ratio_old * ratio_comp;
+    }
+  }
+}
+
 TWFFastDerivWrapper::GradType TWFFastDerivWrapper::evaluateJastrowGradSource(ParticleSet& P,
                                                                              ParticleSet& source,
                                                                              const int iat) const

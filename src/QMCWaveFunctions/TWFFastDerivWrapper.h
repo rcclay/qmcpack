@@ -300,6 +300,13 @@ public:
                                         const int nu,
                                         std::vector<ValueType>& ratios,
                                         std::vector<ValueType>& dratios) const;
+
+  /** All (mu,nu) components of evaluateJastrowStrainDerivRatios in one pass: ratios as there and
+   *  dratios[mu * OHMMS_DIM + nu].  Shares the ratios and the functor evaluations of every Jastrow component
+   *  across the components; the per-component arithmetic is the same product rule. */
+  void evaluateJastrowStrainDerivRatiosAll(const VirtualParticleSet& VP,
+                                           std::vector<ValueType>& ratios,
+                                           std::array<std::vector<ValueType>, OHMMS_DIM * OHMMS_DIM>& dratios) const;
   /** @brief Return ionic gradient of J(r).
     *
     * @param[in] P electron particle set.

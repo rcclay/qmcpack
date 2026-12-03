@@ -19,6 +19,7 @@
 #define QMCPLUSPLUS_WAVEFUNCTIONCOMPONENT_H
 
 #include <memory>
+#include <array>
 #include "Message/Communicate.h"
 #include "Configuration.h"
 #include "Particle/ParticleSet.h"
@@ -596,6 +597,13 @@ public:
                                          const int nu,
                                          std::vector<ValueType>& ratios,
                                          std::vector<ValueType>& dratios);
+
+  /** all (mu,nu) components of evaluateStrainDerivRatios: ratios as there, dratios[mu * OHMMS_DIM + nu].
+   *  ratios and every dratios vector must be sized VP.getTotalNum() by the caller.  The default calls
+   *  evaluateStrainDerivRatios once per component; components override it to share the work. */
+  virtual void evaluateStrainDerivRatiosAll(const VirtualParticleSet& VP,
+                                            std::vector<ValueType>& ratios,
+                                            std::array<std::vector<ValueType>, OHMMS_DIM * OHMMS_DIM>& dratios);
 
   /** evaluate ratios and derivatives to evaluate the SOECP
    * @param VP VirtualParticleSet

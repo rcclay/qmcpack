@@ -845,16 +845,11 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContributions(
   // 1. Jastrow ratios and pure strain derivative ratios through the VP, per component
   // --------------------------------------------------------------------
   vp.makeMoves(W, iel, deltaV_, true, iat);
-  std::array<std::vector<ValueType>, ncomp> jratios, djratios_pure;
-  for (int mu = 0; mu < OHMMS_DIM; ++mu)
-    for (int nu = 0; nu < OHMMS_DIM; ++nu)
-    {
-      auto& jr  = jratios[mu * OHMMS_DIM + nu];
-      auto& djr = djratios_pure[mu * OHMMS_DIM + nu];
-      jr.resize(nknot);
-      djr.resize(nknot);
-      psi.evaluateJastrowStrainDerivRatios(vp, mu, nu, jr, djr);
-    }
+  std::vector<ValueType> jratios_all(nknot);
+  std::array<std::vector<ValueType>, ncomp> djratios_pure;
+  for (auto& d : djratios_pure)
+    d.resize(nknot);
+  psi.evaluateJastrowStrainDerivRatiosAll(vp, jratios_all, djratios_pure);
 
   // --------------------------------------------------------------------
   // 2. Radial potential values and derivatives
@@ -915,7 +910,7 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContributions(
 
       for (int j = 0; j < nknot; j++)
       {
-        const ValueType jratio       = jratios[comp][j];
+        const ValueType jratio       = jratios_all[j];
         const ValueType djratio_pure = djratios_pure[comp][j];
 
         // Extra quadrature correction for the Jastrow ratio derivative: Delta q . grad_q J

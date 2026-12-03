@@ -343,6 +343,16 @@ void WaveFunctionComponent::evaluateStrainDerivRatios(const VirtualParticleSet& 
                            "must be overloaded.");
 }
 
+void WaveFunctionComponent::evaluateStrainDerivRatiosAll(
+    const VirtualParticleSet& VP,
+    std::vector<ValueType>& ratios,
+    std::array<std::vector<ValueType>, OHMMS_DIM * OHMMS_DIM>& dratios)
+{
+  for (int mu = 0; mu < OHMMS_DIM; ++mu)
+    for (int nu = 0; nu < OHMMS_DIM; ++nu)
+      evaluateStrainDerivRatios(VP, mu, nu, ratios, dratios[mu * OHMMS_DIM + nu]);
+}
+
 void WaveFunctionComponent::evaluateSpinorDerivRatios(const VirtualParticleSet& VP,
                                                       const std::pair<ValueVector, ValueVector>& spinor_multiplier,
                                                       const OptVariables& optvars,
