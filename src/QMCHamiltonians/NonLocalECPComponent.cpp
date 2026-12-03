@@ -901,6 +901,35 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContributions(
   // --------------------------------------------------------------------
   // 4. Accumulate every component
   // --------------------------------------------------------------------
+  // Quantities that depend on the knot only, not on (mu,nu): cos(theta) and the Legendre polynomials and
+  // their derivatives for every angular momentum channel.
+  std::vector<RealType> zz_q(nknot);
+  Matrix<RealType> lpol_q(nknot, lmax + 1), dlpol_q(nknot, lmax + 1);
+  for (int j = 0; j < nknot; j++)
+  {
+    const PosType uj = rrotsgrid_m[j];
+    zz_q[j]          = dot(dr, uj) * rinv;
+
+    lpol[0]  = cone;
+    dlpol[0] = czero;
+    RealType lpolprev  = czero;
+    RealType dlpolprev = czero;
+    for (int l = 0; l < lmax; l++)
+    {
+      lpol[l + 1]  = (Lfactor1[l] * zz_q[j] * lpol[l] - l * lpolprev) * Lfactor2[l];
+      dlpol[l + 1] = (Lfactor1[l] * (zz_q[j] * dlpol[l] + lpol[l]) - l * dlpolprev) * Lfactor2[l];
+      lpolprev     = lpol[l];
+      dlpolprev    = dlpol[l];
+    }
+    for (int l = 0; l <= lmax; l++)
+    {
+      lpol_q(j, l)  = lpol[l];
+      dlpol_q(j, l) = dlpol[l];
+    }
+  }
+  // per-channel prefactors of one (component, knot), computed once per knot instead of once per orbital
+  std::vector<RealType> vterm_l(nchannel), pterm_l(nchannel), base_l(nchannel);
+
   for (int mu = 0; mu < OHMMS_DIM; ++mu)
     for (int nu = 0; nu < OHMMS_DIM; ++nu)
     {
@@ -915,7 +944,7 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContributions(
 
         // Extra quadrature correction for the Jastrow ratio derivative: Delta q . grad_q J
         const PosType u   = rrotsgrid_m[j];
-        const RealType zz = dot(dr, u) * rinv;
+        const RealType zz = zz_q[j];
 
         // Delta q = dq_actual - dq_affine
         GradType delta_q_extra(0.0);
@@ -927,19 +956,7 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContributions(
 
         const ValueType djratio = djratio_pure + extra_jratio_term;
 
-        // Angular derivative pieces
-        lpol[0]  = cone;
-        dlpol[0] = czero;
-        RealType lpolprev  = czero;
-        RealType dlpolprev = czero;
-        for (int l = 0; l < lmax; l++)
-        {
-          lpol[l + 1]  = (Lfactor1[l] * zz * lpol[l] - l * lpolprev) * Lfactor2[l];
-          dlpol[l + 1] = (Lfactor1[l] * (zz * dlpol[l] + lpol[l]) - l * dlpolprev) * Lfactor2[l];
-          lpolprev     = lpol[l];
-          dlpolprev    = dlpol[l];
-        }
-
+        // Angular derivative pieces (Legendre values were computed once per knot above)
         const RealType dcosth = u[mu] * dr[nu] * rinv - zz * dr[mu] * dr[nu] * rinv * rinv;
 
         // dq / d epsilon for the orbital term: ion_pos = r_i - dr, at the reference configuration
@@ -949,6 +966,17 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContributions(
         dq[mu] += ion_pos[nu];
         for (int idim = 0; idim < OHMMS_DIM; ++idim)
           dq[idim] += u[idim] * drad_strain;
+
+        for (int l = 0; l < nchannel; l++)
+        {
+          const int lchan = angpp_m[l];
+
+          vterm_l[l] = dvrad_loc[l] * drad_strain * lpol_q(j, lchan) * sgridweight_m[j];
+
+          pterm_l[l] = vrad_loc[l] * dlpol_q(j, lchan) * dcosth * sgridweight_m[j];
+
+          base_l[l] = vrad_loc[l] * lpol_q(j, lchan) * sgridweight_m[j];
+        }
 
         for (int iorb = 0; iorb < norbs; iorb++)
         {
@@ -961,16 +989,8 @@ void NonLocalECPComponent::evaluateOneBodyOpMatrixStrainContributions(
 
           for (int l = 0; l < nchannel; l++)
           {
-            const int lchan = angpp_m[l];
-
-            const RealType vterm = dvrad_loc[l] * drad_strain * lpol[lchan] * sgridweight_m[j];
-
-            const RealType pterm = vrad_loc[l] * dlpol[lchan] * dcosth * sgridweight_m[j];
-
-            const RealType base_pref = vrad_loc[l] * lpol[lchan] * sgridweight_m[j];
-
-            total_contrib += ValueType(vterm) * jratio * phi_qj + ValueType(pterm) * jratio * phi_qj +
-                ValueType(base_pref) * djratio * phi_qj + ValueType(base_pref) * jratio * dphi_q;
+            total_contrib += ValueType(vterm_l[l]) * jratio * phi_qj + ValueType(pterm_l[l]) * jratio * phi_qj +
+                ValueType(base_l[l]) * djratio * phi_qj + ValueType(base_l[l]) * jratio * dphi_q;
           }
 
           Bcomp[thisIndex][iorb] += total_contrib;
