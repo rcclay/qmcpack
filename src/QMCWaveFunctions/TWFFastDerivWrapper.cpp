@@ -315,6 +315,21 @@ void TWFFastDerivWrapper::getStrainGradM(const ParticleSet& P,
   }
 }
 
+void TWFFastDerivWrapper::getStrainGradMAll(const ParticleSet& P,
+                                            std::vector<SPOSet::StrainValueMatrices>& dmvec,
+                                            std::vector<SPOSet::StrainGradMatrices>& dgmat,
+                                            std::vector<SPOSet::StrainValueMatrices>& dlmat) const
+{
+  IndexType ngroups = dmvec.size();
+  for (IndexType i = 0; i < ngroups; i++)
+  {
+    const IndexType first = P.first(i);
+    const IndexType last  = P.last(i);
+
+    spos_[i]->evaluateGradStrainAll(P, first, last, dmvec[i], dgmat[i], dlmat[i]);
+  }
+}
+
 void TWFFastDerivWrapper::getStrainGradJ(const ParticleSet& P,
                                       const int mu, const int nu,
                                       ValueType& dval,

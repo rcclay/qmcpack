@@ -20,6 +20,7 @@
 #ifndef QMCPLUSPLUS_SINGLEPARTICLEORBITALSETBASE_H
 #define QMCPLUSPLUS_SINGLEPARTICLEORBITALSETBASE_H
 
+#include <array>
 #include "OhmmsPETE/OhmmsArray.h"
 #include "Particle/ParticleSet.h"
 #include "Particle/VirtualParticleSet.h"
@@ -665,6 +666,22 @@ public:
                                   GradMatrix& dstrain_gradphi,
                                   ValueMatrix& dstrain_laplphi,
 				  bool strained_coordinates = true);
+
+  /// per-component matrices for evaluateGradStrainAll, indexed [mu * OHMMS_DIM + nu]
+  using StrainValueMatrices = std::array<ValueMatrix, OHMMS_DIM * OHMMS_DIM>;
+  using StrainGradMatrices  = std::array<GradMatrix, OHMMS_DIM * OHMMS_DIM>;
+
+  /** all (mu,nu) components of evaluateGradStrain(P, first, last, mu, nu, dphi, dgradphi, dlaplphi, true) at once.
+   *  Every output matrix must already be sized [last-first][number of orbitals].  The default evaluates the
+   *  orbitals once per particle (evaluateVGH) and fills each component exactly as the single-component default
+   *  does.  An SPOSet that overrides that single-component version must override this one consistently.
+   */
+  virtual void evaluateGradStrainAll(const ParticleSet& P,
+                                     int first,
+                                     int last,
+                                     StrainValueMatrices& dstrain_phi,
+                                     StrainGradMatrices& dstrain_gradphi,
+                                     StrainValueMatrices& dstrain_laplphi);
 
   /** access the k point related to the given orbital */
   virtual PosType get_k(int orb) { return PosType(); }

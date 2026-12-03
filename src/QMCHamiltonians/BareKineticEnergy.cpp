@@ -471,8 +471,8 @@ void BareKineticEnergy::evaluateOneBodyOpMatrixStrainDerivs(ParticleSet& P,
   dL.resize(nelec);
 
   // Orbital quantities and their strain derivatives
-  std::vector<ValueMatrix> M, lapl_M, dM, dlapl_M;
-  std::vector<GradMatrix> grad_M, dgrad_M;
+  std::vector<ValueMatrix> M, lapl_M;
+  std::vector<GradMatrix> grad_M;
 
   for (int ig = 0; ig < ngroups; ig++)
   {
@@ -489,23 +489,36 @@ void BareKineticEnergy::evaluateOneBodyOpMatrixStrainDerivs(ParticleSet& P,
     M.push_back(zeromat);
     grad_M.push_back(zerogradmat);
     lapl_M.push_back(zeromat);
+  }
 
-    dM.push_back(zeromat);
-    dgrad_M.push_back(zerogradmat);
-    dlapl_M.push_back(zeromat);
+  // Orbital strain derivatives for every component, [group][mu * OHMMS_DIM + nu]
+  std::vector<SPOSet::StrainValueMatrices> dM(ngroups), dlapl_M(ngroups);
+  std::vector<SPOSet::StrainGradMatrices> dgrad_M(ngroups);
+  for (int ig = 0; ig < ngroups; ig++)
+  {
+    const IndexType sid    = psi.getTWFGroupIndex(ig);
+    const IndexType norbs  = psi.numOrbitals(sid);
+    const IndexType nptcls = P.last(ig) - P.first(ig);
+    for (int c = 0; c < OHMMS_DIM * OHMMS_DIM; ++c)
+    {
+      dM[sid][c].resize(nptcls, norbs);
+      dlapl_M[sid][c].resize(nptcls, norbs);
+      dgrad_M[sid][c].resize(nptcls, norbs);
+    }
   }
 
   // The ordinary orbital matrices and Jastrow VGL do not depend on (mu,nu): build them once.
   psi.getEGradELaplM(P, M, grad_M, lapl_M);
   psi.evaluateJastrowVGL(P, G, L);
 
+  // Orbital strain derivatives for all components from one orbital evaluation per electron.
+  psi.getStrainGradMAll(P, dM, dgrad_M, dlapl_M);
+
   for (int mu = 0; mu < OHMMS_DIM; ++mu)
     for (int nu = 0; nu < OHMMS_DIM; ++nu)
     {
-      auto& Bcomp = Bstrain[mu * OHMMS_DIM + nu];
-
-      // Build strain derivatives of orbital matrices
-      psi.getStrainGradM(P, mu, nu, dM, dgrad_M, dlapl_M);
+      const int c = mu * OHMMS_DIM + nu;
+      auto& Bcomp = Bstrain[c];
 
       // Strain derivatives of Jastrow gradient/laplacian (accumulated into zeroed dG, dL)
       dG = 0.0;
@@ -532,12 +545,12 @@ void BareKineticEnergy::evaluateOneBodyOpMatrixStrainDerivs(ParticleSet& P,
             Bcomp[sid][ip][iorb] =
                 RealType(minus_over_2m_[ig]) *
                 (
-                    dlapl_M[sid][ip][iorb]
+                    dlapl_M[sid][c][ip][iorb]
                     + RealType(2.0) *
                           (dot(GradType(dG[iel]), grad_M[sid][ip][iorb]) +
-                           dot(GradType(G[iel]), dgrad_M[sid][ip][iorb]))
+                           dot(GradType(G[iel]), dgrad_M[sid][c][ip][iorb]))
                     + jlap_term * M[sid][ip][iorb]
-                    + jval_term * dM[sid][ip][iorb]
+                    + jval_term * dM[sid][c][ip][iorb]
                 );
           }
         }

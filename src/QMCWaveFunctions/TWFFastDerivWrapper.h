@@ -198,6 +198,13 @@ public:
                                         std::vector<ValueMatrix>& dmvec,
                                         std::vector<GradMatrix>& dgmat,
                                         std::vector<ValueMatrix>& dlmat) const;
+
+  /** all strain components of getStrainGradM(P, mu, nu, dmvec, dgmat, dlmat) at once, [group][mu * OHMMS_DIM + nu];
+   *  the matrices must be pre-sized like those of getStrainGradM. */
+  void getStrainGradMAll(const ParticleSet& P,
+                         std::vector<SPOSet::StrainValueMatrices>& dmvec,
+                         std::vector<SPOSet::StrainGradMatrices>& dgmat,
+                         std::vector<SPOSet::StrainValueMatrices>& dlmat) const;
   /** @brief Returns mu,nu components of the strain gradient of J, grad(J), and lapl(J).
    *
    *  @param[in] P particle set.
